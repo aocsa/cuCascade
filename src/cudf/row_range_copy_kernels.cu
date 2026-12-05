@@ -91,9 +91,10 @@ __global__ void rebase_offsets_kernel(Dst* dst,
 
   auto const value =
     dst_base + (static_cast<std::int64_t>(src[tid]) - static_cast<std::int64_t>(src[0]));
-  // The caller guarantees the value fits the destination width.
-  assert(value >= static_cast<std::int64_t>(std::numeric_limits<Dst>::min()) &&
-         value <= static_cast<std::int64_t>(std::numeric_limits<Dst>::max()));
+  // The caller guarantees the value fits the destination width, a signed offset type. Checked by
+  // a round trip: std::numeric_limits is a host function, which a debug build with clang as the
+  // host compiler refuses in a kernel.
+  assert(static_cast<std::int64_t>(static_cast<Dst>(value)) == value);
   dst[tid] = static_cast<Dst>(value);
 }
 
