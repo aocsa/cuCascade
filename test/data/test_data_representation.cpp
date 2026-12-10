@@ -15,7 +15,9 @@
  * limitations under the License.
  */
 
+#include "utils/column_buffer.hpp"
 #include "utils/cudf_test_utils.hpp"
+#include "utils/hardware_requirements.hpp"
 #include "utils/mock_test_utils.hpp"
 #include "utils/range_test_utils.hpp"
 
@@ -326,7 +328,7 @@ TEST_CASE("gpu_table_representation device_id on another GPU",
 {
   int device_count = 0;
   if (cudaGetDeviceCount(&device_count) != cudaSuccess || device_count < 2) {
-    SKIP("requires at least two CUDA devices");
+    CUCASCADE_SKIP_MISSING_HARDWARE("requires at least two CUDA devices");
   }
 
   rmm::cuda_set_device_raii const pin_device{rmm::cuda_device_id{1}};
@@ -427,7 +429,7 @@ TEST_CASE("gpu cross-device conversion copies every byte in both directions",
 {
   int device_count = 0;
   if (cudaGetDeviceCount(&device_count) != cudaSuccess || device_count < 2) {
-    SKIP("requires two available CUDA devices");
+    CUCASCADE_SKIP_MISSING_HARDWARE("requires two available CUDA devices");
   }
   auto const source      = GENERATE(0, 1);
   auto const destination = 1 - source;
@@ -444,10 +446,12 @@ TEST_CASE("gpu cross-device conversion copies every byte in both directions",
   if (grant_pools) {
     for (auto const* owner : {src_space, dst_space}) {
       auto const pool = owner->get_memory_resource_of<memory::Tier::GPU>()->pool_handle();
-      if (pool == nullptr) { SKIP("the memory space does not expose its CUDA pool"); }
+      if (pool == nullptr) {
+        CUCASCADE_SKIP_MISSING_HARDWARE("the memory space does not expose its CUDA pool");
+      }
       auto const accessor = owner == src_space ? destination : source;
       if (!memory::grant_pool_peer_access(pool, owner->get_device_id(), accessor).granted()) {
-        SKIP("pool peer access was not granted on this hardware");
+        CUCASCADE_SKIP_MISSING_HARDWARE("pool peer access was not granted on this hardware");
       }
     }
   }
@@ -1405,10 +1409,10 @@ TEST_CASE("Fast converter: STRING column metadata structure", "[fast][string]")
   constexpr int total_chars = 10;
 
   std::vector<int32_t> host_offsets = {0, 2, 5, 7, 10};
-  rmm::device_buffer offsets_buf(host_offsets.data(),
-                                 host_offsets.size() * sizeof(int32_t),
-                                 stream,
-                                 gpu_space->get_default_allocator());
+  auto offsets_buf                  = test::copy_column_data(host_offsets.data(),
+                                            host_offsets.size() * sizeof(int32_t),
+                                            stream,
+                                            gpu_space->get_default_allocator());
   auto offsets_col =
     std::make_unique<cudf::column>(cudf::data_type{cudf::type_id::INT32},
                                    static_cast<cudf::size_type>(host_offsets.size()),
@@ -1417,7 +1421,7 @@ TEST_CASE("Fast converter: STRING column metadata structure", "[fast][string]")
                                    0);
 
   std::vector<int8_t> host_chars(total_chars, 'x');
-  rmm::device_buffer chars_buf(
+  auto chars_buf = test::copy_column_data(
     host_chars.data(), host_chars.size(), stream, gpu_space->get_default_allocator());
 
   stream.synchronize();
@@ -1425,7 +1429,7 @@ TEST_CASE("Fast converter: STRING column metadata structure", "[fast][string]")
   auto strings_col =
     cudf::make_strings_column(num_strings,
                               std::move(offsets_col),
-                              std::move(chars_buf),
+                              cudf_compat::into_chars_buffer(std::move(chars_buf)),
                               0,
                               cudf::create_null_mask(0, cudf::mask_state::UNALLOCATED));
 
@@ -1471,10 +1475,10 @@ TEST_CASE("Fast converter: LIST<INT32> column metadata structure", "[fast][list]
   constexpr int num_values = 7;
 
   std::vector<int32_t> host_offsets = {0, 2, 5, 7};
-  rmm::device_buffer offsets_buf(host_offsets.data(),
-                                 host_offsets.size() * sizeof(int32_t),
-                                 stream,
-                                 gpu_space->get_default_allocator());
+  auto offsets_buf                  = test::copy_column_data(host_offsets.data(),
+                                            host_offsets.size() * sizeof(int32_t),
+                                            stream,
+                                            gpu_space->get_default_allocator());
   auto offsets_col =
     std::make_unique<cudf::column>(cudf::data_type{cudf::type_id::INT32},
                                    static_cast<cudf::size_type>(host_offsets.size()),
@@ -1535,10 +1539,10 @@ TEST_CASE("Fast converter: nullable LIST<INT32> preserves parent null mask", "[f
   constexpr int num_values = 5;
 
   std::vector<int32_t> host_offsets = {0, 2, 3, 5};
-  rmm::device_buffer offsets_buf(host_offsets.data(),
-                                 host_offsets.size() * sizeof(int32_t),
-                                 stream,
-                                 gpu_space->get_default_allocator());
+  auto offsets_buf                  = test::copy_column_data(host_offsets.data(),
+                                            host_offsets.size() * sizeof(int32_t),
+                                            stream,
+                                            gpu_space->get_default_allocator());
   auto offsets_col =
     std::make_unique<cudf::column>(cudf::data_type{cudf::type_id::INT32},
                                    static_cast<cudf::size_type>(host_offsets.size()),
@@ -1658,10 +1662,10 @@ TEST_CASE("Fast converter: LIST<LIST<INT32>> nested metadata", "[fast][nested]")
                                           gpu_space->get_default_allocator());
 
   std::vector<int32_t> inner_offs_h = {0, 2, 5, 7};
-  rmm::device_buffer inner_offs_buf(inner_offs_h.data(),
-                                    inner_offs_h.size() * sizeof(int32_t),
-                                    stream,
-                                    gpu_space->get_default_allocator());
+  auto inner_offs_buf               = test::copy_column_data(inner_offs_h.data(),
+                                               inner_offs_h.size() * sizeof(int32_t),
+                                               stream,
+                                               gpu_space->get_default_allocator());
   auto inner_offsets =
     std::make_unique<cudf::column>(cudf::data_type{cudf::type_id::INT32},
                                    static_cast<cudf::size_type>(inner_offs_h.size()),
@@ -1678,10 +1682,10 @@ TEST_CASE("Fast converter: LIST<LIST<INT32>> nested metadata", "[fast][nested]")
                             cudf::create_null_mask(0, cudf::mask_state::UNALLOCATED));
 
   std::vector<int32_t> outer_offs_h = {0, 2, 3};
-  rmm::device_buffer outer_offs_buf(outer_offs_h.data(),
-                                    outer_offs_h.size() * sizeof(int32_t),
-                                    stream,
-                                    gpu_space->get_default_allocator());
+  auto outer_offs_buf               = test::copy_column_data(outer_offs_h.data(),
+                                               outer_offs_h.size() * sizeof(int32_t),
+                                               stream,
+                                               gpu_space->get_default_allocator());
   auto outer_offsets =
     std::make_unique<cudf::column>(cudf::data_type{cudf::type_id::INT32},
                                    static_cast<cudf::size_type>(outer_offs_h.size()),
@@ -1777,10 +1781,10 @@ TEST_CASE("Fast converter: LIST<STRUCT<INT32,FLOAT64>> nested metadata", "[fast]
 
   // Build the offsets column for the LIST
   std::vector<int32_t> offsets_h = {0, 2, 2, 5};
-  rmm::device_buffer offsets_buf(offsets_h.data(),
-                                 offsets_h.size() * sizeof(int32_t),
-                                 stream,
-                                 gpu_space->get_default_allocator());
+  auto offsets_buf               = test::copy_column_data(offsets_h.data(),
+                                            offsets_h.size() * sizeof(int32_t),
+                                            stream,
+                                            gpu_space->get_default_allocator());
   auto offsets_col =
     std::make_unique<cudf::column>(cudf::data_type{cudf::type_id::INT32},
                                    static_cast<cudf::size_type>(offsets_h.size()),
@@ -1858,7 +1862,7 @@ TEST_CASE("Fast converter: STRUCT<LIST<INT32>,FLOAT64> nested metadata", "[fast]
 
   // Build LIST<INT32> field
   std::vector<int32_t> offs_h = {0, 3, 3, 7, 9};
-  rmm::device_buffer offs_buf(
+  auto offs_buf               = test::copy_column_data(
     offs_h.data(), offs_h.size() * sizeof(int32_t), stream, gpu_space->get_default_allocator());
   auto offs_col =
     std::make_unique<cudf::column>(cudf::data_type{cudf::type_id::INT32},
@@ -2340,10 +2344,10 @@ TEST_CASE("Round-trip fast: STRING column content preserved", "[fast][roundtrip]
   constexpr int total_chars = 10;
 
   std::vector<int32_t> host_offsets = {0, 2, 5, 7, 10};
-  rmm::device_buffer offsets_buf(host_offsets.data(),
-                                 host_offsets.size() * sizeof(int32_t),
-                                 stream,
-                                 gpu_space->get_default_allocator());
+  auto offsets_buf                  = test::copy_column_data(host_offsets.data(),
+                                            host_offsets.size() * sizeof(int32_t),
+                                            stream,
+                                            gpu_space->get_default_allocator());
   auto offsets_col =
     std::make_unique<cudf::column>(cudf::data_type{cudf::type_id::INT32},
                                    static_cast<cudf::size_type>(host_offsets.size()),
@@ -2352,14 +2356,14 @@ TEST_CASE("Round-trip fast: STRING column content preserved", "[fast][roundtrip]
                                    0);
 
   std::vector<int8_t> host_chars(total_chars, 'x');
-  rmm::device_buffer chars_buf(
+  auto chars_buf = test::copy_column_data(
     host_chars.data(), host_chars.size(), stream, gpu_space->get_default_allocator());
   stream.synchronize();
 
   auto strings_col =
     cudf::make_strings_column(num_strings,
                               std::move(offsets_col),
-                              std::move(chars_buf),
+                              cudf_compat::into_chars_buffer(std::move(chars_buf)),
                               0,
                               cudf::create_null_mask(0, cudf::mask_state::UNALLOCATED));
 
@@ -2397,10 +2401,10 @@ TEST_CASE("Round-trip fast: LIST<INT32> structure preserved", "[fast][roundtrip]
   constexpr int num_values = 7;
 
   std::vector<int32_t> host_offsets = {0, 2, 5, 7};
-  rmm::device_buffer offsets_buf(host_offsets.data(),
-                                 host_offsets.size() * sizeof(int32_t),
-                                 stream,
-                                 gpu_space->get_default_allocator());
+  auto offsets_buf                  = test::copy_column_data(host_offsets.data(),
+                                            host_offsets.size() * sizeof(int32_t),
+                                            stream,
+                                            gpu_space->get_default_allocator());
   auto offsets_col =
     std::make_unique<cudf::column>(cudf::data_type{cudf::type_id::INT32},
                                    static_cast<cudf::size_type>(host_offsets.size()),

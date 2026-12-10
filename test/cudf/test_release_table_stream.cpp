@@ -15,7 +15,9 @@
  * limitations under the License.
  */
 
+#include "utils/column_buffer.hpp"
 #include "utils/cudf_test_utils.hpp"
+#include "utils/hardware_requirements.hpp"
 #include "utils/mock_test_utils.hpp"
 
 #include <cucascade/cuda/stream.hpp>
@@ -141,7 +143,7 @@ std::unique_ptr<cudf::table> make_patterned_table(::cuda::stream_ref stream)
     host_chars.insert(host_chars.end(), s.begin(), s.end());
     host_offsets[static_cast<std::size_t>(i) + 1] = static_cast<int32_t>(host_chars.size());
   }
-  rmm::device_buffer dev_chars(host_chars.data(), host_chars.size(), stream);
+  auto dev_chars   = test::copy_column_data(host_chars.data(), host_chars.size(), stream);
   auto offsets_col = cudf::make_numeric_column(
     cudf::data_type{cudf::type_id::INT32}, num_rows + 1, cudf::mask_state::UNALLOCATED, stream);
   CUCASCADE_CUDA_TRY(cudaMemcpyAsync(offsets_col->mutable_view().data<int32_t>(),
@@ -153,7 +155,7 @@ std::unique_ptr<cudf::table> make_patterned_table(::cuda::stream_ref stream)
   auto str_col =
     cudf::make_strings_column(num_rows,
                               std::move(offsets_col),
-                              std::move(dev_chars),
+                              cudf_compat::into_chars_buffer(std::move(dev_chars)),
                               0,
                               cudf::create_null_mask(0, cudf::mask_state::UNALLOCATED));
 
@@ -1377,7 +1379,7 @@ TEST_CASE("gpu_table_representation rejects a stream owned by another device",
 {
   int device_count = 0;
   CUCASCADE_CUDA_TRY(cudaGetDeviceCount(&device_count));
-  if (device_count < 2) { SKIP("requires at least two CUDA devices"); }
+  if (device_count < 2) { CUCASCADE_SKIP_MISSING_HARDWARE("requires at least two CUDA devices"); }
 
   rmm::cuda_set_device_raii const pin_device{rmm::cuda_device_id{0}};
 
@@ -1490,7 +1492,7 @@ TEST_CASE("gpu_table_representation works on its own device whichever device is 
 {
   int device_count = 0;
   CUCASCADE_CUDA_TRY(cudaGetDeviceCount(&device_count));
-  if (device_count < 2) { SKIP("requires at least two CUDA devices"); }
+  if (device_count < 2) { CUCASCADE_SKIP_MISSING_HARDWARE("requires at least two CUDA devices"); }
 
   // The table, its space, and its writer stream live on device 1.
   std::shared_ptr<memory::memory_space> device1_space;

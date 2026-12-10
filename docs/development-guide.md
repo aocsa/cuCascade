@@ -368,6 +368,7 @@ Tags starting with `.` are hidden and only run when named explicitly. For exampl
 | | `BM_GpuToHostThroughput`, `BM_HostToGpuThroughput` | Raw copy bandwidth; Size: 64KiB-512MiB, Threads: 1-4 |
 | `benchmark_disk_converter.cpp` | `BM_Convert{GpuToDisk,DiskToGpu,HostToDisk,DiskToHost}`, `BM_ConvertGpuToDisk{String,List,Struct}Columns`, `*Pipeline` | GPU/HOST <-> DISK conversion and the pipeline I/O backend; files are written under `/tmp` |
 | `benchmark_gpu_to_gpu_converter.cpp` | `BM_ConvertGpuToGpu`, `BM_RawPeerCopy` | Cross-GPU conversion vs raw peer copy; skipped without two peer-capable GPUs |
+| `benchmark_pinned_host_pool.cpp` | `BM_Pool*` | Pinned host pool cycles, growth and copy bandwidth. See the "Pinned Host Pool" section of `docs/memory-management.md` |
 
 With `CUCASCADE_BUILD_IO=ON`, the standalone (non-Google Benchmark) executables `cucascade_parquet_benchmark` and `cucascade_parquet_io_benchmark` compare parquet reads through cudf's default datasource and the `cucascade::io` datasources. The S3 variants (`cucascade_s3_parquet_benchmark`, `cucascade_s3_parquet_io_benchmark`) need `CUCASCADE_BUILD_S3_BENCHMARK=ON`; `pixi run -e s3-bench build-s3-bench` builds `cucascade_s3_parquet_benchmark`.
 
@@ -481,12 +482,14 @@ summary job run only for copied PRs and merge groups. See
 | **Lint** | `linux-amd64-cpu4` (CPU only) | Runs the project pre-commit hooks |
 | **Build** | `linux-amd64-cpu4` (CPU only) | `pixi run build` with sccache; uploads artifacts for PRs and merge groups |
 | **Test** | `linux-amd64-gpu-t4-latest-1` (T4 GPU) | Downloads build, runs `pixi run test` |
+| **Multi-GPU qualification** | `linux-amd64-gpu-t4-latest-2` | Merge groups only; CUDA 13 stable tests with no skips |
 | **Check** | `ubuntu-slim` | Required summary of lint, build, and test results |
 
 Copied PRs build and test CUDA 12 with stable RAPIDS and CUDA 13 with nightly RAPIDS.
 Merge groups build and test all four configurations; `main` builds all four.
-For copied PRs and merge groups, tests start after every build succeeds. The GPU runners expose one device;
-multi-GPU tests need a separate run with suitable hardware and explicit test selection.
+For copied PRs and merge groups, tests start after every build succeeds. The regular
+test matrix uses one GPU; merge groups also run the two-GPU qualification job. That
+job is initially outside the required `check`; see [the qualification guide](ci.md#multi-gpu-qualification).
 
 ---
 
