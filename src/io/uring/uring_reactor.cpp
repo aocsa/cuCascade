@@ -324,9 +324,11 @@ struct io_slot {
       return;
     }
 
-    bool const write         = op->is_write();
-    auto const offset        = request.io_rng.offset + bytes_read;
-    bool const can_use_fixed = op->needs_staging() && op->staging_blocks == 1 &&
+    bool const write  = op->is_write();
+    auto const offset = request.io_rng.offset + bytes_read;
+    // Registered buffers serve O_DIRECT only: on GPFS a buffered write from one completes
+    // with the size of the whole registered block, whatever length it was given.
+    bool const can_use_fixed = op->needs_staging() && op->use_odirect && op->staging_blocks == 1 &&
                                resume_iovecs.size() == 1 && bytes_read == 0 && fixed_supported;
     if (can_use_fixed) {
       auto const& iov = resume_iovecs.front();
