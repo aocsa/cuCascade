@@ -53,6 +53,8 @@ struct uring_io_op {
   bool use_odirect{false};
   /// Host bytes of a staged host write, at @c request.io_rng.offset; null otherwise.
   std::uint8_t const* host_source{nullptr};
+  /// A buffered host write whose writeback starts when the write completes.
+  bool start_writeback{false};
 
   [[nodiscard]] bool needs_staging() const noexcept { return staging_blocks != 0; }
   [[nodiscard]] bool is_vectored() const noexcept { return request.iovecs.size() > 1; }

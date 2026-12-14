@@ -104,6 +104,12 @@ std::atomic<int> copy_stream_query_failure{cudaSuccess};
 constexpr std::size_t STAGING_BUDGET_BYTES = 64UL << 20;
 constexpr std::size_t MAX_NUM_SLOTS        = 64;
 constexpr std::size_t MAX_PLAIN_READ_SIZE  = 1UL << 30;
+// Smallest host-write body worth O_DIRECT.  A request of smaller slices (a spilled
+// batch is one slice per 1 MiB pool block) returns only when every O_DIRECT write
+// has reached the device, which leaves the device idle between slices: on GPFS such
+// spills ran at 1.6 GB/s per process, against 4 to 6 GB/s through the page cache
+// with writeback started as each slice completes.
+constexpr std::size_t MIN_DIRECT_HOST_WRITE = 4UL << 20;
 constexpr std::chrono::milliseconds POLL_INTERVAL{20};
 // How often the worker polls device copies on callers' streams (a staged write's
 // D2H, a read's H2D).  It never blocks on such a copy: the stream belongs to the
@@ -318,9 +324,11 @@ struct io_slot {
       return;
     }
 
-    bool const write         = op->is_write();
-    auto const offset        = request.io_rng.offset + bytes_read;
-    bool const can_use_fixed = op->needs_staging() && op->staging_blocks == 1 &&
+    bool const write  = op->is_write();
+    auto const offset = request.io_rng.offset + bytes_read;
+    // Registered buffers serve O_DIRECT only: on GPFS a buffered write from one completes
+    // with the size of the whole registered block, whatever length it was given.
+    bool const can_use_fixed = op->needs_staging() && op->use_odirect && op->staging_blocks == 1 &&
                                resume_iovecs.size() == 1 && bytes_read == 0 && fixed_supported;
     if (can_use_fixed) {
       auto const& iov = resume_iovecs.front();
@@ -537,7 +545,18 @@ void pwrite_all(int fd, std::uint8_t const* source, std::size_t bytes, std::size
     }
   };
 
-  for (auto const& piece : detail::split_write_range(slice.rng, granule)) {
+  auto const pieces = detail::split_write_range(slice.rng, granule);
+  if (!device && std::ranges::none_of(pieces, [&](range const& piece) {
+        return is_granule_aligned(piece, granule) && piece.size >= MIN_DIRECT_HOST_WRITE;
+      })) {
+    add_plain(slice.rng, false);
+    for (auto& op : result) {
+      op->start_writeback = true;
+    }
+    return result;
+  }
+
+  for (auto const& piece : pieces) {
     if (piece.empty()) continue;
     bool const body = is_granule_aligned(piece, granule);
     if (device) {
@@ -1493,6 +1512,13 @@ void uring_reactor::worker_loop(std::stop_token const& stop_token, std::promise<
                                  : std::size_t{0};
         if (slot.bytes_read >= available) {
           if (write) {
+            if (slot.op->start_writeback) {
+              // Best effort: a failure only means the data is written back later.
+              std::ignore = ::sync_file_range(slot.op->fd,
+                                              static_cast<off_t>(io_range.offset),
+                                              static_cast<off_t>(io_range.size),
+                                              SYNC_FILE_RANGE_WRITE);
+            }
             slot.op->request.finish_success();
             reset_slot(slot);
           } else {
