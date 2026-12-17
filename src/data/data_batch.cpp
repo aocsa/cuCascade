@@ -83,9 +83,9 @@ std::shared_ptr<data_batch> data_batch::make(uint64_t batch_id,
 data_batch::data_batch(uint64_t batch_id,
                        std::unique_ptr<idata_representation> data,
                        std::unique_ptr<idata_batch_probe> probe)
-  : _batch_id(batch_id), _data(std::move(data)), _probe(std::move(probe))
+  : _batch_id(batch_id), _probe(std::move(probe))
 {
-  record_data_sizes();
+  install_data(std::move(data));
   _probe->created(get_batch_id(), *get_data());
 }
 
@@ -135,17 +135,19 @@ memory::memory_space* data_batch::get_memory_space() const
 void data_batch::set_data(std::unique_ptr<idata_representation> data)
 {
   if (data == nullptr) { throw std::runtime_error("data is null in data_batch::set_data"); }
-  _data = std::move(data);
-  record_data_sizes();
+  install_data(std::move(data));
   _probe->data_replaced(*_data);
 }
 
-void data_batch::record_data_sizes()
+void data_batch::install_data(std::unique_ptr<idata_representation> data)
 {
-  if (_data == nullptr) { return; }
-  _last_known_size.store(_data->get_size_in_bytes(), std::memory_order_relaxed);
-  _last_known_uncompressed_size.store(_data->get_uncompressed_data_size_in_bytes(),
-                                      std::memory_order_relaxed);
+  if (!data) { throw std::runtime_error("converter returned a null representation"); }
+  // A virtual getter can throw. Leave the source and both sizes intact until both reads succeed.
+  auto const stored       = data->get_size_in_bytes();
+  auto const uncompressed = data->get_uncompressed_data_size_in_bytes();
+  _data                   = std::move(data);
+  _last_known_size.store(stored, std::memory_order_relaxed);
+  _last_known_uncompressed_size.store(uncompressed, std::memory_order_relaxed);
 }
 
 void data_batch::reader_event_pool_map::recycle_completed_reader_events(
